@@ -1,4 +1,41 @@
-<!DOCTYPE html>
+import json
+import os
+
+import pandas as pd
+import streamlit as st
+import streamlit.components.v1 as components
+
+st.set_page_config(page_title="חיזוי איכות יין", page_icon="🍷", layout="wide")
+
+# מסתירים את השוליים של Streamlit כדי שהאתר יתפוס את כל המסך
+st.markdown("""<style>
+.block-container { padding: 0 !important; max-width: 100% !important; }
+header[data-testid="stHeader"] { display: none; }
+</style>""", unsafe_allow_html=True)
+
+FEATURES = ["alcohol", "volatile acidity", "sulphates", "citric acid"]
+
+# 9 יינות אמיתיים מהפלט של המחברת – משמשים אם אי אפשר להוריד את הדאטהסט המלא
+FALLBACK = [
+    [9.4, 0.700, 0.56, 0.00, 5], [9.8, 0.880, 0.68, 0.00, 5], [9.8, 0.760, 0.65, 0.04, 5],
+    [9.8, 0.280, 0.58, 0.56, 6], [10.5, 0.600, 0.58, 0.08, 5], [11.2, 0.550, 0.76, 0.10, 6],
+    [11.0, 0.510, 0.75, 0.13, 6], [10.2, 0.645, 0.71, 0.12, 5], [11.0, 0.310, 0.66, 0.47, 6],
+]
+
+
+@st.cache_data
+def load_wines():
+    try:
+        import kagglehub
+        path = kagglehub.dataset_download("uciml/red-wine-quality-cortez-et-al-2009")
+        data = pd.read_csv(os.path.join(path, "winequality-red.csv"))
+        data = data[FEATURES + ["quality"]].dropna()
+    except Exception:
+        data = pd.DataFrame(FALLBACK, columns=FEATURES + ["quality"])
+    return data.to_dict(orient="records")
+
+
+HTML = r"""<!DOCTYPE html>
 <html lang="he" dir="rtl">
 <head>
 <meta charset="utf-8">
@@ -229,18 +266,8 @@ const INFO = {
   "citric acid":      { he: "חומצת לימון",   unit: "גרם/ליטר", step: 0.01, d: 2, hint: "השפעה קטנה",   min: 0,    max: 1,    mean: 0.27 },
 };
 
-// יינות אמיתיים מהדאטהסט (מהפלט של המחברת). אם מעלים לריפו את winequality-red.csv – המשחק ישתמש בכל 1,599 היינות.
-let WINES = [
-  { "alcohol": 9.4,  "volatile acidity": 0.700, "sulphates": 0.56, "citric acid": 0.00, quality: 5 },
-  { "alcohol": 9.8,  "volatile acidity": 0.880, "sulphates": 0.68, "citric acid": 0.00, quality: 5 },
-  { "alcohol": 9.8,  "volatile acidity": 0.760, "sulphates": 0.65, "citric acid": 0.04, quality: 5 },
-  { "alcohol": 9.8,  "volatile acidity": 0.280, "sulphates": 0.58, "citric acid": 0.56, quality: 6 },
-  { "alcohol": 10.5, "volatile acidity": 0.600, "sulphates": 0.58, "citric acid": 0.08, quality: 5 },
-  { "alcohol": 11.2, "volatile acidity": 0.550, "sulphates": 0.76, "citric acid": 0.10, quality: 6 },
-  { "alcohol": 11.0, "volatile acidity": 0.510, "sulphates": 0.75, "citric acid": 0.13, quality: 6 },
-  { "alcohol": 10.2, "volatile acidity": 0.645, "sulphates": 0.71, "citric acid": 0.12, quality: 5 },
-  { "alcohol": 11.0, "volatile acidity": 0.310, "sulphates": 0.66, "citric acid": 0.47, quality: 6 },
-];
+// היינות למשחק מגיעים מ-Python (כל הדאטהסט, או 9 יינות מהמחברת אם ההורדה נכשלה)
+let WINES = __WINES__;
 
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -333,23 +360,18 @@ $("start-btn").onclick = newGame; $("next-btn").onclick = next; $("again-btn").o
 renderProject(); renderSliders();
 $("pool-info").textContent = `במאגר המשחק: ${WINES.length} יינות.`;
 
-// אם winequality-red.csv נמצא בריפו – טוענים את כל היינות
-fetch("winequality-red.csv").then(r => r.ok ? r.text() : Promise.reject()).then(text => {
-  const lines = text.trim().split(/\r?\n/), sep = lines[0].includes(";") ? ";" : ",";
-  const clean = s => s.trim().replace(/^"|"$/g, "");
-  const header = lines[0].split(sep).map(clean);
-  const rows = lines.slice(1).map(l => { const v = l.split(sep).map(clean).map(Number), r = {};
-    header.forEach((h, i) => r[h] = v[i]); return r; })
-    .filter(r => [...FEATURES, "quality"].every(c => Number.isFinite(r[c])));
-  if (rows.length < 20) return;
-  WINES = rows;
-  for (const f of FEATURES) { const v = rows.map(r => r[f]);
+// אם נטען כל הדאטהסט – מעדכנים טווחים ומציגים גם את ה-loss של ה-baseline
+if (WINES.length > 20) {
+  for (const f of FEATURES) { const v = WINES.map(r => r[f]);
     INFO[f].min = Math.min(...v); INFO[f].max = Math.max(...v); INFO[f].mean = v.reduce((a, b) => a + b, 0) / v.length; }
-  const y = rows.map(r => r.quality);
+  const y = WINES.map(r => r.quality);
   renderProject(`<div class="metric">ה-loss של ה-baseline (MAE)<b>${mae(y, y.map(() => BASELINE)).toFixed(3)}</b></div>`);
   renderSliders();
-  $("pool-info").textContent = `במאגר המשחק: ${rows.length} יינות.`;
-}).catch(() => {});
+}
 </script>
 </body>
 </html>
+"""
+
+html = HTML.replace("__WINES__", json.dumps(load_wines()))
+components.html(html, height=4300, scrolling=True)
